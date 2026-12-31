@@ -1,0 +1,58 @@
+name: Deliver source snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      sync_run_id:
+        description: Successful Sync ARTEX main run ID
+        type: string
+        required: true
+      publish:
+        description: Publish changes to the review branch
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: deliver-source-snapshot
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    if: >-
+      github.repository_id == '1517399847' && github.ref == 'refs/heads/source-delivery' &&
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: source-delivery
+    steps:
+      - name: Verify the importer from this isolated branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/scripts/mirror.py?ref=$GITHUB_SHA" > mirror.py
+          echo '19191c5ce8b305e1ebdfe50a40e995e011b064ecab9f67bb80dd2a8d3ce521b3  mirror.py' | sha256sum --check
+      - name: Verify completed sync and mirror Git objects only
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+          SYNC_RUN_ID: ${{ inputs.sync_run_id }}
+          PUBLISH: ${{ inputs.publish }}
+          TARGET_SETTINGS: ${{ secrets.TARGET_SETTINGS }}
+          TARGET_TOKEN: ${{ secrets.TARGET_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SYNC_RUN_ID" =~ ^[0-9]+$ ]]
+          if [[ -z "$TARGET_TOKEN" ]]; then
+            echo "::warning::Source preview only. Destination credential is not configured."
+            export PUBLISH=false
+          fi
+          python3 -I -B "$RUNNER_TEMP/mirror.py"
