@@ -50,6 +50,20 @@ func IsQuotaExhaustedResponse(statusCode int, message string) bool {
 			return true
 		}
 	}
+	// Explicit billing, credit, and account-quota exhaustion markers take
+	// priority over generic rate-limit wording (for example, a 429 body that
+	// carries both "code":"insufficient_quota" and "type":"rate_limit_error").
+	explicitBillingMarkers := []string{
+		"insufficient_quota", "billing_hard_limit_reached",
+		"billing hard limit", "billing_not_active", "credit balance", "insufficient credit",
+		"insufficient balance", "balance is too low", "payment required",
+		"insufficient funds", "out of credit", "credit used up", "in arrears",
+	}
+	for _, marker := range explicitBillingMarkers {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
 	// Provider APIs frequently describe an ordinary rate limit as "quota
 	// exceeded", especially Google-style responses containing a quota metric.
 	// These limits recover with time and must stay on the current provider.
@@ -57,11 +71,8 @@ func IsQuotaExhaustedResponse(statusCode int, message string) bool {
 		return false
 	}
 	markers := []string{
-		"insufficient_quota", "quota_exceeded", "quota exceeded", "quota exhausted", "quota has been exhausted",
-		"exceeded your current quota", "billing_hard_limit_reached",
-		"billing hard limit", "billing_not_active", "credit balance", "insufficient credit",
-		"insufficient balance", "balance is too low", "payment required",
-		"insufficient funds", "out of credit", "credit used up", "in arrears",
+		"quota_exceeded", "quota exceeded", "quota exhausted", "quota has been exhausted",
+		"exceeded your current quota",
 	}
 	for _, marker := range markers {
 		if strings.Contains(message, marker) {
@@ -76,4 +87,4 @@ func IsQuotaExhaustedResponse(statusCode int, message string) bool {
 		!strings.Contains(message, "too many requests")
 }
 
-var transientQuotaLimit = regexp.MustCompile(`(?i)(?:\b(?:rpm|tpm|rpd|qps)\b|quota[_\s-]*metric|rate[_\s-]*limit|too many requests|(?:requests?|tokens?)\s+(?:per|/)\s*(?:second|minute)|(?:per|/)\s*(?:second|minute)\s+(?:requests?|tokens?)|generate[_\s-]*requests[_\s-]*per[_\s-]*(?:minute|second)|tokens?[_\s-]*per[_\s-]*(?:minute|second))`)
+var transientQuotaLimit = regexp.MustCompile(`(?i)(?:\b(?:rpm|tpm|rpd|qps)\b|quota[_\s-]*metric|rate[_\s-]*limit|too many requests|(?:requests?|tokens?)(?:\s+per\s+|\s*/\s*)(?:second|minute)|(?:per|/)\s*(?:second|minute)\s+(?:requests?|tokens?)|generate[_\s-]*requests[_\s-]*per[_\s-]*(?:minute|second)|tokens?[_\s-]*per[_\s-]*(?:minute|second))`)
