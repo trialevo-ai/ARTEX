@@ -1,0 +1,46 @@
+name: Sync ARTEX main
+
+on:
+  schedule:
+    - cron: '0 1 * * *'
+      timezone: America/Chicago
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: trialevo-sync-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'trialevo-ai/ARTEX' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Merge BaaRai/main and verify ancestry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          parent=$(gh api "$repo" --jq '.parent.full_name')
+          [[ "$parent" == "BaaRai/ARTEX" ]] || { echo "::error::Unexpected fork parent"; exit 1; }
+          upstream=$(gh api "repos/$parent/git/ref/heads/main" --jq '.object.sha')
+          before=$(gh api "$repo/git/ref/heads/main" --jq '.object.sha')
+          # GitHub merges divergent histories and refuses conflicts. Never reset the fork.
+          gh api --method POST "$repo/merge-upstream" -f branch=main --jq '.message'
+          after=$(gh api "$repo/git/ref/heads/main" --jq '.object.sha')
+          for sha in "$upstream" "$before"; do
+            [[ "$sha" == "$after" ]] && continue
+            ancestor=$(gh api "$repo/compare/$sha...$after?per_page=1" --jq '.merge_base_commit.sha')
+            [[ "$ancestor" == "$sha" ]] || { echo "::error::main is missing $sha"; exit 1; }
+          done
+          {
+            echo "### ARTEX sync"
+            echo "- Upstream main: $upstream"
+            echo "- Fork main before: $before"
+            echo "- Fork main after: $after"
+          } >> "$GITHUB_STEP_SUMMARY"
