@@ -1,0 +1,49 @@
+name: Deliver source snapshot
+
+on:
+  workflow_run:
+    workflows: ['Sync ARTEX main']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sync_run_id:
+        description: Successful Sync ARTEX main run ID
+        type: string
+        required: true
+      publish:
+        description: Publish changes to the review branch
+        type: boolean
+        required: true
+        default: false
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository_id == '1517399847' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.workflow_id == 475993586 &&
+        github.event.workflow_run.head_repository.id == 1517399847 &&
+        (github.event.workflow_run.event == 'schedule' ||
+         github.event.workflow_run.event == 'workflow_dispatch')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      # This job has no environment credentials and never checks out source.
+      - name: Dispatch to the isolated source-delivery branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_RUN_ID: ${{ github.event.workflow_run.id || inputs.sync_run_id }}
+          PUBLISH: ${{ github.event_name == 'workflow_run' || inputs.publish }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SYNC_RUN_ID" =~ ^[0-9]+$ ]]
+          gh workflow run source-delivery.yml --repo "$GITHUB_REPOSITORY" \
+            --ref source-delivery -f sync_run_id="$SYNC_RUN_ID" -f publish="$PUBLISH"

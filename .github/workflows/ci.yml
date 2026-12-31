@@ -5,9 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  schedule:
-    # Daily advisory Go-toolchain drift check on main (go-stable only).
-    - cron: '17 4 * * *'
+  # This fork's nightly workflows only sync and copy source.
 
 # Supersede older commits of the same PR at workflow level. Push runs on
 # main cancel per-area at the job level so a docs-only push never cancels
