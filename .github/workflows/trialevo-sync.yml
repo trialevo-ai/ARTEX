@@ -19,28 +19,53 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Merge BaaRai/main and verify ancestry
+      - name: Merge BaaRai/main without running upstream code
+        id: merge
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          parent=$(gh api "$repo" --jq '.parent.full_name')
-          [[ "$parent" == "BaaRai/ARTEX" ]] || { echo "::error::Unexpected fork parent"; exit 1; }
-          upstream=$(gh api "repos/$parent/git/ref/heads/main" --jq '.object.sha')
-          before=$(gh api "$repo/git/ref/heads/main" --jq '.object.sha')
-          # GitHub merges divergent histories and refuses conflicts. Never reset the fork.
-          gh api --method POST "$repo/merge-upstream" -f branch=main --jq '.message'
-          after=$(gh api "$repo/git/ref/heads/main" --jq '.object.sha')
-          for sha in "$upstream" "$before"; do
-            [[ "$sha" == "$after" ]] && continue
-            ancestor=$(gh api "$repo/compare/$sha...$after?per_page=1" --jq '.merge_base_commit.sha')
-            [[ "$ancestor" == "$sha" ]] || { echo "::error::main is missing $sha"; exit 1; }
-          done
+          git init -q -b main
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add origin https://github.com/trialevo-ai/ARTEX.git
+          git remote add upstream https://github.com/BaaRai/ARTEX.git
+          git fetch --no-tags origin main
+          git fetch --no-tags upstream main
+          before=$(git rev-parse origin/main)
+          upstream=$(git rev-parse upstream/main)
           {
             echo "### ARTEX sync"
             echo "- Upstream main: $upstream"
             echo "- Fork main before: $before"
-            echo "- Fork main after: $after"
           } >> "$GITHUB_STEP_SUMMARY"
+          if git merge-base --is-ancestor "$upstream" "$before"; then
+            echo "Already current." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git switch --detach "$before"
+          base=$(git merge-base "$before" "$upstream")
+          if ! git diff --quiet "$base" "$upstream" -- .github/workflows; then
+            echo "::warning::Upstream Actions changed. Review them separately before enabling in the fork."
+            echo "[Review workflow changes](https://github.com/BaaRai/ARTEX/compare/$base...$upstream)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Leave executable workflows under fork control. GITHUB_TOKEN cannot modify them.
+          git merge --no-stat --no-commit --no-ff "$upstream" || git rev-parse --verify MERGE_HEAD
+          git restore --source=HEAD --staged --worktree -- .github/workflows
+          if [[ -n "$(git ls-files -u)" ]]; then
+            echo "::error::Unresolved merge conflicts. Resolve them in the fork before rerunning."
+            exit 1
+          fi
+          git commit -q -m "Merge BaaRai/ARTEX main at $upstream"
+          git merge-base --is-ancestor "$before" HEAD
+          git merge-base --is-ancestor "$upstream" HEAD
+          git diff --exit-code "$before" HEAD -- .github/workflows
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Fast-forward the fork to the verified merge
+        if: steps.merge.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/main
+          echo "- Fork main after: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
