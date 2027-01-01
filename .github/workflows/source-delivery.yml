@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 3
     permissions:
       actions: write
+      contents: read
     steps:
       # This job has no environment credentials and never checks out source.
       - name: Dispatch to the isolated source-delivery branch
@@ -45,5 +46,13 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SYNC_RUN_ID" =~ ^[0-9]+$ ]]
+          # Review the isolated importer before updating this pinned revision.
+          expected=c70ad2f00fc98ceed852d1ddd48a79f1ce539c3c
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/branches/source-delivery" \
+            --jq 'select(.protected == true) | .commit.sha')
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Check protection and the reviewed source-delivery revision."
+            exit 1
+          fi
           gh workflow run source-delivery.yml --repo "$GITHUB_REPOSITORY" \
             --ref source-delivery -f sync_run_id="$SYNC_RUN_ID" -f publish="$PUBLISH"
