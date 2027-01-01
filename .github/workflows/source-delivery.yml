@@ -1,0 +1,55 @@
+name: Deliver source snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      sync_run_id:
+        description: Successful Sync ARTEX main run ID
+        type: string
+        required: true
+      publish:
+        description: Publish changes to the review branch
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deliver-source-snapshot
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    if: >-
+      github.repository_id == '1517399847' && github.ref == 'refs/heads/source-delivery-oidc' &&
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: source-delivery-oidc
+    steps:
+      - name: Verify the importer from this isolated branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/scripts/mirror.py?ref=$GITHUB_SHA" > mirror.py
+          echo 'ab2feeea7f36c45d81d2e88d73a80417c61c8a007c2e5bee72624cb8fc4f8e07  mirror.py' | sha256sum --check
+      - name: Use a temporary app token to copy the verified Git tree
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+          SYNC_RUN_ID: ${{ inputs.sync_run_id }}
+          PUBLISH: ${{ inputs.publish }}
+          TARGET_SETTINGS: ${{ secrets.TARGET_SETTINGS }}
+          APP_CLIENT_ID: ${{ secrets.APP_CLIENT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SYNC_RUN_ID" =~ ^[0-9]+$ ]]
+          python3 -I -B "$RUNNER_TEMP/mirror.py"
